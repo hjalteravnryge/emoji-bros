@@ -508,7 +508,7 @@ function updateEntities() {
         // turn at edges (only if onGround)
         if (e.onGround && !e.onWall) {
           const ahead = e.vx > 0 ? Math.floor((e.x + e.w + 1) / TILE) : Math.floor((e.x - 1) / TILE);
-          const below = Math.floor((e.y + e.h) / TILE);
+          const below = Math.floor((e.y + e.h + 1) / TILE);
           if (!isSolid(tileAt(ahead, below))) e.vx = -e.vx;
         }
       }
