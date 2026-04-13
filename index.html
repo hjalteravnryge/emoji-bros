@@ -1,0 +1,817 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Emoji Bros — a Mario-style platformer</title>
+<style>
+  html, body { margin:0; padding:0; height:100%; background:#111; color:#eee;
+               font-family: system-ui, sans-serif; overflow:hidden; }
+  #wrap { position:absolute; inset:0; display:flex; align-items:center; justify-content:center; }
+  canvas { background:#5c94fc; image-rendering: pixelated; image-rendering: crisp-edges;
+           box-shadow: 0 0 40px #000; }
+  #help { position:absolute; bottom:8px; left:0; right:0; text-align:center;
+          font-size:12px; color:#aaa; pointer-events:none; }
+</style>
+</head>
+<body>
+  <div id="wrap"><canvas id="game" width="320" height="192"></canvas></div>
+  <div id="help">← → / A D move &nbsp;·&nbsp; ↑ / W / Space jump &nbsp;·&nbsp; R restart level &nbsp;·&nbsp; M mute &nbsp;·&nbsp; Enter start</div>
+<script>
+(() => {
+"use strict";
+
+// ---------- Constants ----------
+const TILE = 16;
+const VIEW_W = 20, VIEW_H = 12;          // tiles
+const W = VIEW_W * TILE, H = VIEW_H * TILE;
+const GRAVITY = 0.45;
+const MAX_FALL = 7;
+const MOVE_ACCEL = 0.35;
+const MOVE_FRICTION = 0.30;
+const MOVE_MAX = 2.2;
+const JUMP_VEL = -7.6;
+const JUMP_CUT = 0.45;          // multiplier when jump released early
+const COYOTE = 6;                // frames
+const JUMP_BUFFER = 6;
+const STEP_MS = 1000 / 60;
+
+const canvas = document.getElementById('game');
+const ctx = canvas.getContext('2d');
+ctx.imageSmoothingEnabled = false;
+
+// ---------- Levels ----------
+// Legend:
+// '#' ground   'B' brick   '?' question block   '=' pipe top   '|' pipe body
+// '.' empty    'P' player  'F' flag             'c' coin       '^' spike
+// 'g' walker (goomba) 'k' tougher walker  'f' flyer
+// Each level is exactly VIEW_H = 12 rows tall.
+const LEVELS = [
+  // 1 — tutorial
+  [
+    "....................................",
+    "....................................",
+    "....................................",
+    "....................................",
+    "....................................",
+    ".......c c c........................",
+    "....................................",
+    "...........?........................",
+    "....................................",
+    "P............g................F.....",
+    "####################################",
+    "####################################",
+  ],
+  // 2 — gaps + grow
+  [
+    "....................................",
+    "....................................",
+    "....................................",
+    "....................................",
+    ".........c..........................",
+    "........???.................c.c.c...",
+    "....................................",
+    "....................................",
+    "....................BBBB....BBBB....",
+    "P........g.................g.....F..",
+    "########....########....############",
+    "########....########....############",
+  ],
+  // 3 — pipes
+  [
+    "....................................",
+    "....................................",
+    "....................................",
+    "............c.......c...............",
+    "...........???.................c....",
+    "....................................",
+    "....................................",
+    "..........=.........=..........=....",
+    "..........|.........|..........|....",
+    "P....g....|....g....|....g.....|.F..",
+    "####################################",
+    "####################################",
+  ],
+  // 4 — spikes & bricks
+  [
+    "....................................",
+    "....................................",
+    "....................................",
+    "....................................",
+    ".........c.c.c......................",
+    ".......BB???BB.................c....",
+    "....................................",
+    "....................BBBBBB..........",
+    "....................................",
+    "P....g........k.....^^^^......k..F..",
+    "####################################",
+    "####################################",
+  ],
+  // 5 — vertical / flyers
+  [
+    "....................................",
+    "..........c.................c.......",
+    "........BBBBB...........BBBBB.......",
+    "....................................",
+    "......f.........f...........f.......",
+    "....................................",
+    "....BBBB.....BBBB......BBBB.........",
+    "....................................",
+    "..............c.....................",
+    "P............................g..F...",
+    "####################################",
+    "####################################",
+  ],
+  // 6 — speed runway
+  [
+    "....................................",
+    "....................................",
+    "....................................",
+    "....................................",
+    "....c c c c c c c c c c c...........",
+    "....................................",
+    ".???................................",
+    "....................................",
+    "....................................",
+    "P.....g.......g........g........F...",
+    "######...######...######...#########",
+    "######...######...######...#########",
+  ],
+  // 7 — mixed
+  [
+    "....................................",
+    "....................................",
+    "....................................",
+    "..........c.....c.....c.............",
+    "........BBB...BBB...BBB.............",
+    "....................................",
+    "...............f...........f........",
+    "....................................",
+    "................BBBB................",
+    "P...g.....k.........g....k.......F..",
+    "####################################",
+    "####################################",
+  ],
+  // 8 — lava pits + invincibility
+  [
+    "....................................",
+    "....................................",
+    "....................................",
+    "....................................",
+    "..........c c c.....................",
+    "....................................",
+    "....................................",
+    "....................................",
+    "....................................",
+    "P......^^^.....^^^^......^^^.....F..",
+    "####################################",
+    "####################################",
+  ],
+  // 9 — pipe maze + flyers
+  [
+    "....................................",
+    "....................................",
+    "....................................",
+    "....................................",
+    "....................................",
+    "....................................",
+    "....=.......=.......=.......=.......",
+    "....|...f...|...f...|...f...|.......",
+    "....|...c...|...c...|...c...|.......",
+    "P...|...g...|...k...|...g...|...F...",
+    "####################################",
+    "####################################",
+  ],
+  // 10 — gauntlet
+  [
+    "....................................",
+    "....................................",
+    "....................................",
+    ".......c.c.c........................",
+    ".....BB???BB........................",
+    "....................................",
+    "....f.......f........f.......f......",
+    "....................................",
+    "................BBBB................",
+    "P..g..k....g.^.k....g..k..^.f....F..",
+    "####################################",
+    "####################################",
+  ],
+];
+
+// ---------- Audio (tiny WebAudio beeps) ----------
+let audioCtx = null, muted = false;
+function beep(freq, dur, type = 'square', vol = 0.05) {
+  if (muted) return;
+  try {
+    if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    const o = audioCtx.createOscillator();
+    const g = audioCtx.createGain();
+    o.type = type; o.frequency.value = freq;
+    g.gain.value = vol;
+    o.connect(g); g.connect(audioCtx.destination);
+    o.start();
+    g.gain.exponentialRampToValueAtTime(0.0001, audioCtx.currentTime + dur);
+    o.stop(audioCtx.currentTime + dur);
+  } catch (e) {}
+}
+const sfx = {
+  jump:   () => beep(520, 0.10, 'square'),
+  coin:   () => { beep(880, 0.05); setTimeout(() => beep(1320, 0.10), 50); },
+  power:  () => { beep(440, 0.08); setTimeout(() => beep(660, 0.08), 80); setTimeout(() => beep(880, 0.12), 160); },
+  stomp:  () => beep(180, 0.10, 'sawtooth', 0.08),
+  hurt:   () => beep(140, 0.30, 'sawtooth', 0.08),
+  win:    () => { [523, 659, 784, 1046].forEach((f, i) => setTimeout(() => beep(f, 0.15), i * 120)); },
+};
+
+// ---------- Input ----------
+const keys = {};
+const pressed = {};
+addEventListener('keydown', e => {
+  if (['ArrowLeft','ArrowRight','ArrowUp','ArrowDown',' '].includes(e.key)) e.preventDefault();
+  if (!keys[e.code]) pressed[e.code] = true;
+  keys[e.code] = true;
+  if (e.code === 'KeyM') muted = !muted;
+});
+addEventListener('keyup',   e => { keys[e.code] = false; });
+function consume(code) { const v = pressed[code]; pressed[code] = false; return v; }
+function leftHeld()  { return keys['ArrowLeft']  || keys['KeyA']; }
+function rightHeld() { return keys['ArrowRight'] || keys['KeyD']; }
+function jumpHeld()  { return keys['ArrowUp']    || keys['KeyW'] || keys['Space']; }
+function jumpPressed() { return consume('ArrowUp') || consume('KeyW') || consume('Space'); }
+
+// ---------- Game state ----------
+const STATE = { TITLE:0, PLAYING:1, DEAD:2, CLEAR:3, OVER:4, WIN:5 };
+let state = STATE.TITLE;
+let stateTimer = 0;
+let levelIndex = 0;
+let lives = 3;
+let score = 0;
+let xp = 0;
+let timeLeft = 0;
+
+let map = [];           // 2D array of chars (mutable for broken bricks etc.)
+let mapW = 0, mapH = VIEW_H;
+let entities = [];
+let player = null;
+let camX = 0;
+
+// ---------- Helpers ----------
+function tileAt(tx, ty) {
+  if (ty < 0 || ty >= mapH) return '.';
+  if (tx < 0 || tx >= mapW) return '#';   // walls outside left/right
+  return map[ty][tx];
+}
+function setTile(tx, ty, ch) {
+  if (ty < 0 || ty >= mapH || tx < 0 || tx >= mapW) return;
+  const row = map[ty].split('');
+  row[tx] = ch;
+  map[ty] = row.join('');
+}
+function isSolid(ch) { return ch === '#' || ch === 'B' || ch === '?' || ch === '=' || ch === '|'; }
+
+// AABB vs map collision, axis at a time
+function moveAndCollide(ent, dx, dy) {
+  ent.x += dx;
+  collideAxis(ent, 'x', dx);
+  ent.y += dy;
+  collideAxis(ent, 'y', dy);
+}
+function collideAxis(ent, axis, delta) {
+  const left   = Math.floor(ent.x / TILE);
+  const right  = Math.floor((ent.x + ent.w - 1) / TILE);
+  const top    = Math.floor(ent.y / TILE);
+  const bottom = Math.floor((ent.y + ent.h - 1) / TILE);
+  for (let ty = top; ty <= bottom; ty++) {
+    for (let tx = left; tx <= right; tx++) {
+      const ch = tileAt(tx, ty);
+      if (!isSolid(ch)) continue;
+      // corner correction: when player bumps head with only a small horizontal
+      // overlap, nudge them sideways so the jump continues instead of stopping.
+      if (ent === player && axis === 'y' && delta < 0) {
+        const tileLeft  = tx * TILE;
+        const tileRight = (tx + 1) * TILE;
+        const overlapL = (ent.x + ent.w) - tileLeft;   // poking in from the left side of tile
+        const overlapR = tileRight - ent.x;            // poking in from the right side of tile
+        const NUDGE = 5;
+        if (overlapL > 0 && overlapL <= NUDGE && !isSolid(tileAt(tx - 1, ty)) && !isSolid(tileAt(tx - 1, ty + 1))) {
+          ent.x -= overlapL + 0.5;
+          continue;
+        }
+        if (overlapR > 0 && overlapR <= NUDGE && !isSolid(tileAt(tx + 1, ty)) && !isSolid(tileAt(tx + 1, ty + 1))) {
+          ent.x += overlapR + 0.5;
+          continue;
+        }
+      }
+      if (axis === 'x') {
+        if (delta > 0) ent.x = tx * TILE - ent.w;
+        else if (delta < 0) ent.x = (tx + 1) * TILE;
+        ent.vx = 0;
+        if (ent.onWall !== undefined) ent.onWall = true;
+      } else {
+        if (delta > 0) {
+          ent.y = ty * TILE - ent.h;
+          ent.vy = 0;
+          ent.onGround = true;
+        } else if (delta < 0) {
+          ent.y = (ty + 1) * TILE;
+          ent.vy = 0;
+          // hit head — handle ? and brick
+          if (ent === player) {
+            if (ch === '?') {
+              setTile(tx, ty, '#');           // becomes used solid
+              spawnPowerupAt(tx, ty - 1);
+              sfx.coin();
+              addScore(50);
+            } else if (ch === 'B' && player.big) {
+              setTile(tx, ty, '.');
+              addScore(20);
+              addXP(2);
+              sfx.stomp();
+            }
+          }
+        }
+      }
+    }
+  }
+}
+
+function entitiesOverlap(a, b) {
+  return a.x < b.x + b.w && a.x + a.w > b.x &&
+         a.y < b.y + b.h && a.y + a.h > b.y;
+}
+
+function addScore(n) { score += n; }
+function addXP(n)    { xp += n; }
+
+// ---------- Entity factories ----------
+function makePlayer(x, y) {
+  return {
+    type:'player', x, y, w:12, h:14,
+    vx:0, vy:0,
+    onGround:false, coyote:0, jumpBuf:0, airJumps:1,
+    facing:1,
+    big:false,
+    invincible:0,         // hit-invuln frames
+    powerInvuln:0,        // powerup invincibility frames
+    speedy:0,             // speed powerup frames
+    alive:true,
+  };
+}
+function makeWalker(x, y, tough = false) {
+  return { type:'enemy', kind: tough ? 'walker2' : 'walker',
+           x, y: y - 2, w:14, h:14, vx:-0.5, vy:0,
+           onGround:false, alive:true, stompable:true };
+}
+function makeFlyer(x, y) {
+  return { type:'enemy', kind:'flyer', x, y, w:14, h:14,
+           baseY:y, t:Math.random()*Math.PI*2,
+           vx:-0.7, alive:true, stompable:true };
+}
+function makeSpiker(x, y) {
+  return { type:'enemy', kind:'spiker',
+           x, y: y - 2, w:14, h:14, vx:-0.4, vy:0,
+           onGround:false, alive:true, stompable:false };
+}
+function makeCoin(x, y)  { return { type:'coin',  x:x+2, y:y+2, w:12, h:12, alive:true }; }
+function makeFlag(x, y)  { return { type:'flag',  x:x+4, y:y-TILE, w:8, h:TILE*2, alive:true }; }
+function makePowerup(x, y, kind) {
+  return { type:'powerup', kind, x:x+2, y:y+2, w:12, h:12, vx:0.6, vy:-2, onGround:false, alive:true, t:0 };
+}
+
+let pendingPowerupAt = null;
+function spawnPowerupAt(tx, ty) {
+  // pick based on level for variety
+  const kinds = ['grow', 'speed', 'invincible'];
+  const kind = kinds[(tx + ty + levelIndex) % kinds.length];
+  entities.push(makePowerup(tx * TILE, ty * TILE, kind));
+}
+
+// ---------- Level loading ----------
+function loadLevel(i) {
+  const raw = LEVELS[i];
+  mapW = raw[0].length;
+  mapH = raw.length;
+  map = raw.slice();
+  entities = [];
+  for (let y = 0; y < mapH; y++) {
+    for (let x = 0; x < mapW; x++) {
+      const ch = map[y][x];
+      const px = x * TILE, py = y * TILE;
+      if (ch === 'P') {
+        player = makePlayer(px, py - 2);
+        setTile(x, y, '.');
+      } else if (ch === 'g') { entities.push(makeWalker(px, py));      setTile(x, y, '.'); }
+      else if (ch === 'k')   { entities.push(makeWalker(px, py, true)); setTile(x, y, '.'); }
+      else if (ch === 'f')   { entities.push(makeFlyer(px, py));        setTile(x, y, '.'); }
+      else if (ch === 's')   { entities.push(makeSpiker(px, py));       setTile(x, y, '.'); }
+      else if (ch === 'c')   { entities.push(makeCoin(px, py));         setTile(x, y, '.'); }
+      else if (ch === 'F')   { entities.push(makeFlag(px, py));         setTile(x, y, '.'); }
+    }
+  }
+  // Always include a spiker on later levels via 'k' alt? we used 'k' as tough walker.
+  // Spike tiles '^' stay in map.
+  camX = 0;
+  timeLeft = 60 + i * 5;        // seconds
+}
+
+// ---------- Player update ----------
+function updatePlayer() {
+  const p = player;
+  if (!p.alive) return;
+
+  const speedMul = p.speedy > 0 ? 1.5 : 1;
+  const maxSpeed = MOVE_MAX * speedMul;
+
+  if (leftHeld())  { p.vx -= MOVE_ACCEL; p.facing = -1; }
+  if (rightHeld()) { p.vx += MOVE_ACCEL; p.facing = 1; }
+  if (!leftHeld() && !rightHeld()) {
+    if (p.vx > 0) p.vx = Math.max(0, p.vx - MOVE_FRICTION);
+    else          p.vx = Math.min(0, p.vx + MOVE_FRICTION);
+  }
+  p.vx = Math.max(-maxSpeed, Math.min(maxSpeed, p.vx));
+
+  // jump buffering + coyote
+  const jp = jumpPressed();
+  if (jp) p.jumpBuf = JUMP_BUFFER;
+  if (p.jumpBuf > 0) p.jumpBuf--;
+  if (p.onGround) { p.coyote = COYOTE; p.airJumps = 1; }
+  else if (p.coyote > 0) p.coyote--;
+
+  if (p.jumpBuf > 0 && p.coyote > 0) {
+    p.vy = JUMP_VEL;
+    p.onGround = false;
+    p.coyote = 0;
+    p.jumpBuf = 0;
+    sfx.jump();
+  } else if (jp && p.coyote <= 0 && p.airJumps > 0) {
+    p.vy = JUMP_VEL * 0.95;
+    p.airJumps--;
+    p.jumpBuf = 0;
+    sfx.jump();
+  }
+  // variable jump
+  if (!jumpHeld() && p.vy < 0) p.vy *= JUMP_CUT;
+
+  p.vy = Math.min(MAX_FALL, p.vy + GRAVITY);
+  p.onGround = false;
+  moveAndCollide(p, p.vx, 0);
+  moveAndCollide(p, 0, p.vy);
+
+  // spike check (lava)
+  const feetTx1 = Math.floor((p.x + 2) / TILE);
+  const feetTx2 = Math.floor((p.x + p.w - 3) / TILE);
+  const feetTy  = Math.floor((p.y + p.h - 1) / TILE);
+  if (tileAt(feetTx1, feetTy) === '^' || tileAt(feetTx2, feetTy) === '^') {
+    killPlayer();
+  }
+
+  // pit
+  if (p.y > H + 40) killPlayer();
+
+  if (p.invincible > 0)  p.invincible--;
+  if (p.powerInvuln > 0) p.powerInvuln--;
+  if (p.speedy > 0)      p.speedy--;
+}
+
+function killPlayer() {
+  if (!player.alive) return;
+  if (player.big) {
+    player.big = false;
+    player.invincible = 90;
+    sfx.hurt();
+    return;
+  }
+  player.alive = false;
+  sfx.hurt();
+  lives--;
+  state = STATE.DEAD;
+  stateTimer = 90;
+}
+
+// ---------- Entity updates ----------
+function updateEntities() {
+  for (const e of entities) {
+    if (!e.alive) continue;
+    if (e.type === 'enemy') {
+      if (e.kind === 'flyer') {
+        e.t += 0.08;
+        e.y = e.baseY + Math.sin(e.t) * 16;
+        e.x += e.vx;
+      } else {
+        e.vy = Math.min(MAX_FALL, (e.vy || 0) + GRAVITY);
+        e.onWall = false;
+        e.onGround = false;
+        moveAndCollide(e, e.vx, 0);
+        moveAndCollide(e, 0, e.vy);
+        if (e.onWall) e.vx = -e.vx;
+        // turn at edges (only if onGround)
+        if (e.onGround) {
+          const ahead = e.vx > 0 ? Math.floor((e.x + e.w + 1) / TILE) : Math.floor((e.x - 1) / TILE);
+          const below = Math.floor((e.y + e.h) / TILE);
+          if (!isSolid(tileAt(ahead, below))) e.vx = -e.vx;
+        }
+      }
+    } else if (e.type === 'powerup') {
+      e.t = (e.t || 0) + 1;
+      e.vy = Math.min(MAX_FALL, (e.vy || 0) + GRAVITY);
+      e.onGround = false;
+      moveAndCollide(e, e.vx, 0);
+      moveAndCollide(e, 0, e.vy);
+      if (e.onWall) e.vx = -e.vx;
+    }
+  }
+  // collisions with player
+  if (player.alive) {
+    for (const e of entities) {
+      if (!e.alive) continue;
+      if (!entitiesOverlap(player, e)) continue;
+      if (e.type === 'coin') {
+        e.alive = false;
+        addScore(100); addXP(5);
+        sfx.coin();
+      } else if (e.type === 'powerup') {
+        e.alive = false;
+        sfx.power();
+        if (e.kind === 'grow')        { player.big = true; addScore(500); addXP(10); }
+        else if (e.kind === 'speed')  { player.speedy = 60 * 8; addXP(5); }
+        else if (e.kind === 'invincible') { player.powerInvuln = 60 * 6; addXP(5); }
+      } else if (e.type === 'flag') {
+        e.alive = false;
+        addScore(1000 + Math.floor(timeLeft) * 10);
+        addXP(20);
+        sfx.win();
+        state = STATE.CLEAR;
+        stateTimer = 90;
+      } else if (e.type === 'enemy') {
+        if (player.powerInvuln > 0) {
+          e.alive = false; addScore(200); addXP(5); sfx.stomp();
+          continue;
+        }
+        const stompedFromAbove = player.vy > 0 && (player.y + player.h) - e.y < 8;
+        if (stompedFromAbove && e.stompable) {
+          e.alive = false;
+          addScore(200); addXP(5);
+          player.vy = JUMP_VEL * 0.6;
+          sfx.stomp();
+        } else {
+          if (player.invincible <= 0) killPlayer();
+        }
+      }
+    }
+  }
+  // cull dead
+  entities = entities.filter(e => e.alive || e.type === 'flag');
+}
+
+// ---------- Drawing ----------
+function drawTile(ch, sx, sy) {
+  if (ch === '#') {
+    ctx.fillStyle = '#a0522d'; ctx.fillRect(sx, sy, TILE, TILE);
+    ctx.fillStyle = '#7a3a18'; ctx.fillRect(sx, sy + TILE - 3, TILE, 3);
+    ctx.fillStyle = '#6b8e23'; ctx.fillRect(sx, sy, TILE, 3);
+  } else if (ch === 'B') {
+    ctx.fillStyle = '#c84a1a'; ctx.fillRect(sx, sy, TILE, TILE);
+    ctx.strokeStyle = '#5a1a08'; ctx.lineWidth = 1;
+    ctx.strokeRect(sx + 0.5, sy + 0.5, TILE - 1, TILE - 1);
+    ctx.beginPath();
+    ctx.moveTo(sx, sy + TILE / 2); ctx.lineTo(sx + TILE, sy + TILE / 2);
+    ctx.moveTo(sx + TILE / 2, sy); ctx.lineTo(sx + TILE / 2, sy + TILE / 2);
+    ctx.moveTo(sx + TILE / 2, sy + TILE / 2); ctx.lineTo(sx + TILE / 2, sy + TILE);
+    ctx.stroke();
+  } else if (ch === '?') {
+    ctx.fillStyle = '#e0a020'; ctx.fillRect(sx, sy, TILE, TILE);
+    ctx.fillStyle = '#704a00'; ctx.fillRect(sx, sy, TILE, 2);
+    ctx.fillStyle = '#704a00'; ctx.fillRect(sx, sy + TILE - 2, TILE, 2);
+    ctx.fillStyle = '#fff'; ctx.font = 'bold 12px sans-serif';
+    ctx.fillText('?', sx + 4, sy + 12);
+  } else if (ch === '=') {
+    ctx.fillStyle = '#22a02a'; ctx.fillRect(sx - 1, sy, TILE + 2, TILE);
+    ctx.fillStyle = '#0f6018'; ctx.fillRect(sx - 1, sy + TILE - 3, TILE + 2, 3);
+  } else if (ch === '|') {
+    ctx.fillStyle = '#22a02a'; ctx.fillRect(sx + 1, sy, TILE - 2, TILE);
+    ctx.fillStyle = '#0f6018'; ctx.fillRect(sx + 1, sy, 3, TILE);
+  } else if (ch === '^') {
+    ctx.fillStyle = '#444'; ctx.fillRect(sx, sy + TILE - 4, TILE, 4);
+    ctx.fillStyle = '#ccc';
+    for (let i = 0; i < 3; i++) {
+      ctx.beginPath();
+      ctx.moveTo(sx + i * 5 + 1, sy + TILE);
+      ctx.lineTo(sx + i * 5 + 3, sy + 4);
+      ctx.lineTo(sx + i * 5 + 5, sy + TILE);
+      ctx.closePath(); ctx.fill();
+    }
+  }
+}
+
+function drawEmoji(glyph, x, y, size = 14) {
+  ctx.font = size + 'px serif';
+  ctx.textBaseline = 'top';
+  ctx.fillText(glyph, x, y);
+}
+
+function drawWorld() {
+  // sky
+  ctx.fillStyle = '#5c94fc'; ctx.fillRect(0, 0, W, H);
+  // simple parallax clouds
+  ctx.fillStyle = '#fff';
+  for (let i = 0; i < 6; i++) {
+    const cx = ((i * 90) - (camX * 0.3) % 90 + 360) % 360 - 30;
+    const cy = 16 + (i % 2) * 12;
+    ctx.beginPath();
+    ctx.arc(cx, cy, 8, 0, Math.PI * 2);
+    ctx.arc(cx + 8, cy + 2, 6, 0, Math.PI * 2);
+    ctx.arc(cx - 7, cy + 2, 6, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // tiles
+  const tx0 = Math.floor(camX / TILE);
+  const tx1 = Math.min(mapW - 1, tx0 + VIEW_W + 1);
+  for (let ty = 0; ty < mapH; ty++) {
+    for (let tx = tx0; tx <= tx1; tx++) {
+      const ch = tileAt(tx, ty);
+      if (ch === '.' || ch === ' ') continue;
+      drawTile(ch, tx * TILE - camX, ty * TILE);
+    }
+  }
+
+  // entities
+  for (const e of entities) {
+    if (!e.alive) continue;
+    const ex = e.x - camX, ey = e.y;
+    if (ex < -20 || ex > W + 20) continue;
+    if (e.type === 'coin') {
+      drawEmoji('🪙', ex, ey, 12);
+    } else if (e.type === 'flag') {
+      ctx.fillStyle = '#888'; ctx.fillRect(ex + 3, ey, 2, e.h);
+      drawEmoji('🚩', ex - 2, ey, 14);
+    } else if (e.type === 'powerup') {
+      const g = e.kind === 'grow' ? '🌟' : e.kind === 'speed' ? '⚡' : '💎';
+      drawEmoji(g, ex, ey, 14);
+    } else if (e.type === 'enemy') {
+      const g = e.kind === 'walker' ? '👾'
+              : e.kind === 'walker2' ? '🐢'
+              : e.kind === 'flyer' ? '🦇'
+              : '🦔';
+      drawEmoji(g, ex, ey, 14);
+    }
+  }
+
+  // player
+  if (player) {
+    const flicker = (player.invincible > 0 && (player.invincible >> 2) % 2 === 0);
+    if (!flicker) {
+      let glyph = '🤠';
+      if (player.powerInvuln > 0) glyph = (Math.floor(performance.now() / 80) % 2) ? '✨' : '🤠';
+      const size = player.big ? 16 : 13;
+      drawEmoji(glyph, player.x - camX - 1, player.y - (player.big ? 2 : 0), size);
+    }
+  }
+}
+
+function drawHUD() {
+  ctx.fillStyle = 'rgba(0,0,0,0.45)';
+  ctx.fillRect(0, 0, W, 14);
+  ctx.fillStyle = '#fff';
+  ctx.font = '9px monospace';
+  ctx.textBaseline = 'top';
+  const t = Math.max(0, Math.ceil(timeLeft));
+  ctx.fillText(`❤${lives}  SCORE ${String(score).padStart(5,'0')}  XP ${xp}  TIME ${t}  LV ${levelIndex+1}/${LEVELS.length}`, 4, 3);
+  if (muted) ctx.fillText('MUTE', W - 28, 3);
+}
+
+function drawOverlay(lines) {
+  ctx.fillStyle = 'rgba(0,0,0,0.6)';
+  ctx.fillRect(0, 0, W, H);
+  ctx.fillStyle = '#fff';
+  ctx.textBaseline = 'top';
+  for (let i = 0; i < lines.length; i++) {
+    const s = lines[i].text;
+    ctx.font = (lines[i].size || 12) + 'px sans-serif';
+    const w = ctx.measureText(s).width;
+    ctx.fillText(s, (W - w) / 2, 50 + i * 18);
+  }
+}
+
+// ---------- Camera ----------
+function updateCamera() {
+  const target = player.x - W / 2 + player.w / 2;
+  camX += (target - camX) * 0.18;
+  camX = Math.max(0, Math.min(camX, mapW * TILE - W));
+}
+
+// ---------- State management ----------
+function startGame() {
+  lives = 3; score = 0; xp = 0; levelIndex = 0;
+  loadLevel(levelIndex);
+  state = STATE.PLAYING;
+}
+function nextLevel() {
+  levelIndex++;
+  if (levelIndex >= LEVELS.length) {
+    state = STATE.WIN;
+    stateTimer = 0;
+  } else {
+    loadLevel(levelIndex);
+    state = STATE.PLAYING;
+  }
+}
+function gameOver() {
+  state = STATE.OVER;
+  stateTimer = 0;
+}
+
+// ---------- Main loop ----------
+let acc = 0, last = performance.now();
+function frame(now) {
+  acc += now - last; last = now;
+  if (acc > 250) acc = STEP_MS;       // avoid spiral after tab switch
+  while (acc >= STEP_MS) {
+    step();
+    acc -= STEP_MS;
+  }
+  render();
+  requestAnimationFrame(frame);
+}
+
+function step() {
+  if (state === STATE.TITLE) {
+    if (consume('Enter') || consume('Space')) { startGame(); }
+  } else if (state === STATE.PLAYING) {
+    timeLeft -= STEP_MS / 1000;
+    if (timeLeft <= 0) { timeLeft = 0; killPlayer(); }
+    updatePlayer();
+    updateEntities();
+    updateCamera();
+    if (consume('KeyR')) {
+      // restart current level (no life cost)
+      loadLevel(levelIndex);
+    }
+  } else if (state === STATE.DEAD) {
+    if (--stateTimer <= 0) {
+      if (lives <= 0) gameOver();
+      else { loadLevel(levelIndex); state = STATE.PLAYING; }
+    }
+  } else if (state === STATE.CLEAR) {
+    if (--stateTimer <= 0) nextLevel();
+  } else if (state === STATE.OVER || state === STATE.WIN) {
+    if (consume('Enter') || consume('Space')) {
+      state = STATE.TITLE;
+    }
+  }
+  // clear leftover one-shot key flags so they don't linger
+  for (const k in pressed) pressed[k] = false;
+}
+
+function render() {
+  if (state === STATE.TITLE) {
+    ctx.fillStyle = '#5c94fc'; ctx.fillRect(0, 0, W, H);
+    drawOverlay([
+      { text: '🤠  EMOJI  BROS  🌟', size: 16 },
+      { text: 'a Mario-style platformer', size: 10 },
+      { text: '', size: 8 },
+      { text: 'Arrows / WASD to move', size: 10 },
+      { text: 'Up / W / Space to jump', size: 10 },
+      { text: 'Stomp 👾 🐢 🦇   avoid 🦔 ^^^', size: 10 },
+      { text: '', size: 8 },
+      { text: 'Press ENTER to start', size: 12 },
+    ]);
+    return;
+  }
+  drawWorld();
+  drawHUD();
+  if (state === STATE.DEAD) {
+    drawOverlay([{ text: 'OUCH!', size: 18 }, { text: `Lives left: ${lives}`, size: 12 }]);
+  } else if (state === STATE.CLEAR) {
+    drawOverlay([{ text: `LEVEL ${levelIndex+1} CLEAR!`, size: 16 }, { text: 'next level...', size: 10 }]);
+  } else if (state === STATE.OVER) {
+    drawOverlay([
+      { text: 'GAME OVER', size: 18 },
+      { text: `Final score: ${score}    XP: ${xp}`, size: 11 },
+      { text: 'Press ENTER for title', size: 10 },
+    ]);
+  } else if (state === STATE.WIN) {
+    drawOverlay([
+      { text: '🏆  YOU WIN!  🏆', size: 18 },
+      { text: `Score: ${score}    XP: ${xp}`, size: 11 },
+      { text: 'Press ENTER for title', size: 10 },
+    ]);
+  }
+}
+
+// ---------- Boot ----------
+// Scale canvas to fill window while preserving aspect ratio
+function resize() {
+  const scale = Math.max(1, Math.floor(Math.min(window.innerWidth / W, window.innerHeight / H)));
+  canvas.style.width  = (W * scale) + 'px';
+  canvas.style.height = (H * scale) + 'px';
+}
+addEventListener('resize', resize);
+resize();
+
+requestAnimationFrame(now => { last = now; frame(now); });
+
+})();
+</script>
+</body>
+</html>
