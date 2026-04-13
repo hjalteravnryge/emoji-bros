@@ -501,11 +501,12 @@ function updateEntities() {
         e.vy = Math.min(MAX_FALL, (e.vy || 0) + GRAVITY);
         e.onWall = false;
         e.onGround = false;
+        const prevVx = e.vx;
         moveAndCollide(e, e.vx, 0);
         moveAndCollide(e, 0, e.vy);
-        if (e.onWall) e.vx = -e.vx;
+        if (e.onWall) e.vx = -prevVx;
         // turn at edges (only if onGround)
-        if (e.onGround) {
+        if (e.onGround && !e.onWall) {
           const ahead = e.vx > 0 ? Math.floor((e.x + e.w + 1) / TILE) : Math.floor((e.x - 1) / TILE);
           const below = Math.floor((e.y + e.h) / TILE);
           if (!isSolid(tileAt(ahead, below))) e.vx = -e.vx;
